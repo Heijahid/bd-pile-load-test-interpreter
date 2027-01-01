@@ -1,0 +1,14 @@
+load_kN,settlement_mm,data_type
+0,0.00,synthetic_illustrative
+250,0.54,synthetic_illustrative
+500,1.16,synthetic_illustrative
+750,1.89,synthetic_illustrative
+1000,2.77,synthetic_illustrative
+1250,3.83,synthetic_illustrative
+1500,5.14,synthetic_illustrative
+1750,6.81,synthetic_illustrative
+2000,9.00,synthetic_illustrative
+2250,12.00,synthetic_illustrative
+2500,16.36,synthetic_illustrative
+2750,23.29,synthetic_illustrative
+3000,36.00,synthetic_illustrative

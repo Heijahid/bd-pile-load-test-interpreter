@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BD Pile Load Test Interpreter — why four methods give four answers</title>
+<style>
+  :root{
+    --bg:#faf3e7; --card:#fffdf8; --ink:#3d2b1f; --muted:#7a6552;
+    --terra:#b5541f; --terra-soft:#f3e2c7; --olive:#6b7f4e; --olive-soft:#e7ecd9;
+    --forest:#166534; --forest-soft:#dcf2e2; --sand:#e9d8bd; --line:#e8d9c3;
+    --bad:#a63d2a; --good:#5c7a3d; --shadow:0 6px 24px rgba(120,80,40,.12);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:"Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",sans-serif;line-height:1.5}
+  header{padding:2.2rem 1rem 1rem;text-align:center}
+  header h1{margin:.2rem 0;font-size:clamp(1.5rem,4vw,2.3rem);color:var(--terra)}
+  header p{max-width:780px;margin:.4rem auto;color:var(--muted)}
+  .badge{display:inline-block;background:var(--terra-soft);color:var(--terra);
+    border:1px solid var(--sand);border-radius:999px;padding:.15rem .8rem;font-size:.82rem;font-weight:600}
+  main{max-width:1120px;margin:0 auto;padding:1rem;display:grid;gap:1rem}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;
+    box-shadow:var(--shadow);padding:1.1rem 1.2rem}
+  .card h2{margin:.1rem 0 .7rem;font-size:1.08rem;color:var(--terra)}
+  .card p.note{color:var(--muted);font-size:.9rem;margin:.4rem 0}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+  @media(max-width:820px){.grid2{grid-template-columns:1fr}}
+  .scenarios{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:.9rem}
+  button.scenario{border:1.5px solid var(--sand);background:#fff;color:var(--ink);
+    border-radius:999px;padding:.42rem 1rem;cursor:pointer;font-weight:600;font-size:.92rem}
+  button.scenario.active{background:var(--terra);border-color:var(--terra);color:#fff}
+  .slider{display:grid;grid-template-columns:190px 1fr 84px;align-items:center;gap:.6rem;margin:.45rem 0;font-size:.93rem}
+  @media(max-width:560px){.slider{grid-template-columns:130px 1fr 70px}}
+  input[type=range]{accent-color:var(--terra);width:100%}
+  .val{font-variant-numeric:tabular-nums;color:var(--terra);font-weight:700;text-align:right}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem}
+  .kpi{background:var(--terra-soft);border-radius:12px;padding:.7rem .8rem;text-align:center}
+  .kpi .num{font-size:1.4rem;font-weight:800;color:var(--terra);font-variant-numeric:tabular-nums}
+  .kpi .lab{font-size:.78rem;color:var(--muted)}
+  .kpi.olive{background:var(--olive-soft)} .kpi.olive .num{color:var(--olive)}
+  .kpi.forest{background:var(--forest-soft)} .kpi.forest .num{color:var(--forest)}
+  .verdict{border-radius:12px;padding:.8rem 1rem;font-weight:600;margin-top:.8rem}
+  .verdict.pass{background:var(--forest-soft);color:var(--forest)}
+  .verdict.fail{background:#f7e3d8;color:var(--bad)}
+  table{width:100%;border-collapse:collapse;font-size:.9rem}
+  th,td{padding:.38rem .5rem;border-bottom:1px solid var(--line);text-align:left}
+  th{color:var(--muted);font-weight:600}
+  td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+  .bar-row{display:grid;grid-template-columns:170px 1fr 110px;gap:.6rem;align-items:center;margin:.35rem 0;font-size:.88rem}
+  .bar-track{background:var(--terra-soft);border-radius:6px;height:16px;overflow:hidden}
+  .bar-fill{height:100%;background:linear-gradient(90deg,var(--olive),var(--terra))}
+  .bar-fill.gov{background:linear-gradient(90deg,var(--bad),var(--terra))}
+  ul.checks{margin:.3rem 0;padding-left:1.2rem;font-size:.92rem}
+  ul.checks .warn{color:var(--bad);font-weight:600}
+  svg{width:100%;height:auto;display:block}
+  footer{max-width:1120px;margin:0 auto;padding:0 1rem 2rem;color:var(--muted);font-size:.88rem}
+  a{color:var(--terra)}
+</style>
+</head>
+<body>
+<header>
+  <span class="badge">Synthetic illustrative data · screening &amp; teaching only</span>
+  <h1>BD Pile Load Test Interpreter</h1>
+  <p>One bored-pile load–settlement curve, four standard interpretation methods —
+     Davisson, Chin–Kondner, De&nbsp;Beer and the 10%D settlement criterion — and four
+     different answers. See why they disagree, and what happens if the test stops early.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>Scenario &amp; inputs</h2>
+    <div class="scenarios" id="scenarios">
+      <button class="scenario active" data-sc="full">Full test to 3,000 kN</button>
+      <button class="scenario" data-sc="stopped">Stopped at 65%</button>
+      <button class="scenario" data-sc="soft">Soft toe (larger a)</button>
+      <button class="scenario" data-sc="stiff">Stiff response (smaller a)</button>
+    </div>
+    <div id="sliders"></div>
+    <p class="note">The factor of safety is <b>your</b> choice (default 2.0) — it is not a
+      BNBC or any other code value. All curve data are synthetic, generated from a hyperbola.</p>
+  </section>
+
+  <section class="card">
+    <h2>Headline numbers</h2>
+    <div class="kpis" id="kpis"></div>
+    <div class="verdict" id="verdict"></div>
+  </section>
+
+  <section class="card">
+    <h2>Load–settlement curve with interpretation criteria</h2>
+    <div id="chart"></div>
+    <p class="note">Curve: synthetic recorded points. Sloping line: Davisson offset
+      s = QL/(AE) + 3.8&nbsp;mm + D/120. Vertical line: settlement = 10% of diameter.
+      Horizontal lines: design load and Chin–Kondner extrapolated ultimate.</p>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Method comparison</h2>
+      <div id="bars"></div>
+      <p class="note" id="bars-note"></p>
+    </section>
+    <section class="card">
+      <h2>Monte Carlo: Chin ultimate under reading noise</h2>
+      <div id="hist"></div>
+      <p class="note" id="mc-note"></p>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Early-stop backtest — what if the test had stopped sooner?</h2>
+    <div id="early"></div>
+    <p class="note">Same curve truncated at 50/65/80% of the maximum load, then re-interpreted.
+      On this exact synthetic hyperbola the Chin point estimate barely drifts — but its
+      Monte Carlo p10–p90 band explodes, and the Davisson criterion never triggers.
+      Real noisy data would drift as well as widen.</p>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Sensitivity (one at a time)</h2>
+      <div id="sens"></div>
+      <p class="note">Each input varied alone; allowable screen and P(screen ≥ design)
+        recomputed with the same Monte Carlo seed.</p>
+    </section>
+    <section class="card">
+      <h2>Data-quality checks &amp; recorded points</h2>
+      <ul class="checks" id="checks"></ul>
+      <div id="data"></div>
+    </section>
+  </div>
+</main>
+<footer>
+  Screening/teaching tool on synthetic data — not pile design, and not a substitute for a
+  geotechnical engineer interpreting a real load test to the applicable test standard.
+  Python model, tests and method notes:
+  <a href="https://github.com/Heijahid/bd-pile-load-test-interpreter">github.com/Heijahid/bd-pile-load-test-interpreter</a>
+</footer>
+
+<script>
+"use strict";
+/* ---- model: mirrors pile.py exactly (same seed, same arithmetic) ---- */
+const DEFAULTS = {a:0.002, b:1/3600, maxLoad:3000, step:250, diameterMm:600,
+  lengthM:18, eGpa:25, designLoad:1200, fs:2.0, noisePct:3.0, serviceMm:12,
+  trials:400, seed:20270101};
+const SCENARIOS = {full:{a:0.002,truncate:null}, stopped:{a:0.002,truncate:0.65},
+  soft:{a:0.004,truncate:null}, stiff:{a:0.001,truncate:null}};
+
+function syntheticCurve(a,b,maxLoad,step){
+  const pts=[]; let q=0;
+  while(q<=maxLoad+1e-9){
+    const s=q>0 ? a*q/(1-b*q) : 0;
+    pts.push([q, Math.round(s*100)/100]); q+=step;
+  }
+  return pts;
+}
+function truncateCurve(points,fraction){
+  const qMax=Math.max(...points.map(p=>p[0]));
+  return points.filter(p=>p[0]<=fraction*qMax+1e-9);
+}
+function linregress(xs,ys){
+  const n=xs.length, mx=xs.reduce((s,v)=>s+v,0)/n, my=ys.reduce((s,v)=>s+v,0)/n;
+  let sxx=0,sxy=0,sse=0,sst=0;
+  for(let i=0;i<n;i++){sxx+=(xs[i]-mx)**2; sxy+=(xs[i]-mx)*(ys[i]-my);}
+  const slope=sxx===0?0:sxy/sxx, intercept=my-slope*mx;
+  for(let i=0;i<n;i++){sse+=(ys[i]-(slope*xs[i]+intercept))**2; sst+=(ys[i]-my)**2;}
+  return {slope,intercept,r2:sst>0?1-sse/sst:1,sse};
+}
+function chinKondner(points){
+  const pts=points.filter(p=>p[0]>0&&p[1]>0);
+  if(pts.length<3) return null;
+  const r=linregress(pts.map(p=>p[1]), pts.map(p=>p[1]/p[0]));
+  if(r.slope<=0) return null;
+  const ultimate=1/r.slope, qMax=Math.max(...points.map(p=>p[0]));
+  return {ultimate,slope:r.slope,intercept:r.intercept,r2:r.r2,
+          extrapolation:ultimate/qMax,n:pts.length};
+}
+function davissonOffset(q,D,L,E){
+  const area=Math.PI*D*D/4;
+  return q*(L*1000)/(area*E)+3.8+D/120;
+}
+function davisson(points,D,L,E){
+  const diffs=points.map(p=>[p[0],p[1]-davissonOffset(p[0],D,L,E)]);
+  for(let i=0;i<diffs.length-1;i++){
+    const [q1,d1]=diffs[i],[q2,d2]=diffs[i+1];
+    if(d1<0&&d2>=0) return q1+(q2-q1)*(0-d1)/(d2-d1);
+  }
+  return null;
+}
+function deBeer(points){
+  const pts=points.filter(p=>p[0]>0&&p[1]>0);
+  if(pts.length<6) return null;
+  const xs=pts.map(p=>Math.log10(p[0])), ys=pts.map(p=>Math.log10(p[1]));
+  let best=null;
+  for(let k=3;k<pts.length-2;k++){
+    const r1=linregress(xs.slice(0,k),ys.slice(0,k));
+    const r2=linregress(xs.slice(k),ys.slice(k));
+    const total=r1.sse+r2.sse;
+    if(best===null||total<best.total)
+      best={total,k,m1:r1.slope,c1:r1.intercept,m2:r2.slope,c2:r2.intercept};
+  }
+  if(Math.abs(best.m2-best.m1)<1e-12) return null;
+  const xStar=(best.c1-best.c2)/(best.m2-best.m1);
+  if(xStar<xs[0]||xStar>xs[xs.length-1]) return null;
+  return {yieldLoad:Math.pow(10,xStar),
+          yieldSettlement:Math.pow(10,best.m1*xStar+best.c1),
+          breakpointLoad:pts[best.k][0],slope1:best.m1,slope2:best.m2};
+}
+function loadAtSettlement(points,target){
+  const pts=[...points].sort((a,b)=>a[0]-b[0]);
+  if(target<pts[0][1]||target>pts[pts.length-1][1]) return null;
+  for(let i=0;i<pts.length-1;i++){
+    const [q1,s1]=pts[i],[q2,s2]=pts[i+1];
+    if(s1<=target&&target<=s2) return s2===s1?q1:q1+(q2-q1)*(target-s1)/(s2-s1);
+  }
+  return pts[pts.length-1][0];
+}
+function loadAt10Pct(points,D,chin){
+  const target=0.10*D, q=loadAtSettlement(points,target);
+  if(q!==null) return {load:q,extrapolated:false};
+  chin=chin||chinKondner(points);
+  if(!chin) return {load:null,extrapolated:true};
+  const denom=chin.intercept+chin.slope*target;
+  return {load:denom>0?target/denom:null,extrapolated:true};
+}
+function methodLoads(points,D,L,E){
+  const chin=chinKondner(points), q10=loadAt10Pct(points,D,chin), db=deBeer(points);
+  return {chin, davisson:davisson(points,D,L,E),
+          deBeer:db?db.yieldLoad:null, deBeerDetail:db,
+          q10:q10.load, q10Extrapolated:q10.extrapolated};
+}
+function allowableScreen(m,fs){
+  const present={};
+  if(m.davisson!==null) present.davisson=m.davisson;
+  if(m.chin!==null) present.chin=m.chin.ultimate;
+  if(m.deBeer!==null) present.de_beer=m.deBeer;
+  if(m.q10!==null) present.q10=m.q10;
+  const keys=Object.keys(present);
+  if(!keys.length) return {allowable:null,governing:null};
+  const governing=keys.reduce((a,b)=>present[a]<=present[b]?a:b);
+  return {allowable:present[governing]/fs, governing};
+}
+function mulberry32(seed){
+  let state=seed>>>0;
+  return function(){
+    state=(state+0x6D2B79F5)>>>0;
+    let t=state;
+    t=Math.imul(t^(t>>>15), t|1);
+    t^=t+Math.imul(t^(t>>>7), t|61);
+    return ((t^(t>>>14))>>>0)/4294967296;
+  };
+}
+function percentile(sorted,p){
+  if(!sorted.length) return null;
+  if(sorted.length===1) return sorted[0];
+  const idx=p*(sorted.length-1), lo=Math.floor(idx),
+        hi=Math.min(lo+1,sorted.length-1);
+  return sorted[lo]+(sorted[hi]-sorted[lo])*(idx-lo);
+}
+function monteCarlo(points,D,L,E,fs,designLoad,noisePct,trials,seed){
+  const rng=mulberry32(seed), chinUlts=[], allowables=[]; let passes=0;
+  const gauss=()=>{const u1=1-rng(),u2=rng();
+    return Math.sqrt(-2*Math.log(u1))*Math.cos(2*Math.PI*u2);};
+  for(let t=0;t<trials;t++){
+    const noisy=points.map(([q,s])=>{
+      if(q===0) return [q,s];
+      const sigma=noisePct/100*s+0.1;
+      return [q,Math.max(0.01,s+gauss()*sigma)];
+    });
+    const m=methodLoads(noisy,D,L,E), a=allowableScreen(m,fs);
+    if(m.chin) chinUlts.push(m.chin.ultimate);
+    if(a.allowable!==null){allowables.push(a.allowable);
+      if(a.allowable>=designLoad) passes++;}
+  }
+  chinUlts.sort((x,y)=>x-y); allowables.sort((x,y)=>x-y);
+  const mean=chinUlts.reduce((s,v)=>s+v,0)/chinUlts.length;
+  const sd=Math.sqrt(chinUlts.reduce((s,v)=>s+(v-mean)**2,0)/chinUlts.length);
+  return {trials,valid:allowables.length,chinMean:mean,chinSd:sd,
+    chinP10:percentile(chinUlts,0.10),chinP50:percentile(chinUlts,0.50),
+    chinP90:percentile(chinUlts,0.90),allowP10:percentile(allowables,0.10),
+    allowP50:percentile(allowables,0.50),allowP90:percentile(allowables,0.90),
+    pPass:allowables.length?passes/allowables.length:null,chinSamples:chinUlts};
+}
+function qualityChecks(points,D,chin){
+  const loads=points.map(p=>p[0]), settles=points.map(p=>p[1]), checks=[];
+  checks.push(["Loads strictly increasing",
+    loads.every((v,i)=>i===0||v>loads[i-1])]);
+  checks.push(["Settlement non-decreasing with load",
+    settles.every((v,i)=>i===0||v>=settles[i-1])]);
+  checks.push(["No duplicate load steps", new Set(loads).size===loads.length]);
+  const sMax=Math.max(...settles), pctD=100*sMax/D;
+  checks.push([`Max settlement ${sMax.toFixed(2)} mm = ${pctD.toFixed(1)}% of D `+
+    `(10%D = ${(0.10*D).toFixed(0)} mm ${pctD>=10?"reached":"not reached"})`,true]);
+  if(chin){
+    const ratio=chin.extrapolation;
+    checks.push([`Chin extrapolation ratio ${ratio.toFixed(2)}x max test load`+
+      (ratio>1.5?" — above 1.5x, treat ultimate with caution (rule-of-thumb warning, not a code limit)"
+                :" — within 1.5x rule of thumb"), ratio<=1.5]);
+  }
+  return checks;
+}
+function earlyStop(points,p){
+  const fullChin=chinKondner(points);
+  return [0.50,0.65,0.80].map(frac=>{
+    const sub=truncateCurve(points,frac), chin=chinKondner(sub);
+    const mc=monteCarlo(sub,p.diameterMm,p.lengthM,p.eGpa,p.fs,p.designLoad,
+                        p.noisePct,p.trials,p.seed);
+    return {fraction:frac,maxLoad:Math.max(...sub.map(x=>x[0])),n:sub.length,
+      chin:chin?chin.ultimate:null,
+      driftPct:chin&&fullChin?100*(chin.ultimate-fullChin.ultimate)/fullChin.ultimate:null,
+      extrapolation:chin?chin.extrapolation:null,
+      davisson:davisson(sub,p.diameterMm,p.lengthM,p.eGpa),
+      chinP10:mc.chinP10,chinP90:mc.chinP90};
+  });
+}
+function sensitivity(points,p){
+  const variants=[["Diameter D (mm)","diameterMm",0.8,1.2],
+    ["Length L (m)","lengthM",0.8,1.2],["Modulus E (GPa)","eGpa",0.8,1.2],
+    ["Factor of safety (user)","fs",0.75,1.25],
+    ["Reading noise (%)","noisePct",0.5,2.0]];
+  return variants.map(([label,key,loF,hiF])=>{
+    const row={label,key};
+    for(const [tag,factor] of [["low",loF],["high",hiF]]){
+      const q={...p}; q[key]=p[key]*factor;
+      const m=methodLoads(points,q.diameterMm,q.lengthM,q.eGpa);
+      const a=allowableScreen(m,q.fs);
+      const mc=monteCarlo(points,q.diameterMm,q.lengthM,q.eGpa,q.fs,
+                          q.designLoad,q.noisePct,q.trials,q.seed);
+      row[tag+"Value"]=q[key]; row[tag+"Davisson"]=m.davisson;
+      row[tag+"Allowable"]=a.allowable; row[tag+"PPass"]=mc.pPass;
+    }
+    return row;
+  });
+}
+function analyse(scenario,overrides){
+  const p={...DEFAULTS,...(overrides||{})}, sc=SCENARIOS[scenario];
+  let points=syntheticCurve(sc.a,p.b,p.maxLoad,p.step);
+  if(sc.truncate) points=truncateCurve(points,sc.truncate);
+  const m=methodLoads(points,p.diameterMm,p.lengthM,p.eGpa);
+  const a=allowableScreen(m,p.fs);
+  const mc=monteCarlo(points,p.diameterMm,p.lengthM,p.eGpa,p.fs,p.designLoad,
+                      p.noisePct,p.trials,p.seed);
+  return {params:p,scenario,points,methods:m,allowable:a.allowable,
+    governing:a.governing,
+    margin:a.allowable!==null?a.allowable-p.designLoad:null,
+    serviceLoad:loadAtSettlement(points,p.serviceMm),mc,
+    early:earlyStop(points,p),quality:qualityChecks(points,p.diameterMm,m.chin),
+    sensitivity:sensitivity(points,p)};
+}
+if(typeof module!=="undefined"&&module.exports){
+  module.exports={analyse,chinKondner,davisson,deBeer,monteCarlo,DEFAULTS};
+}
+
+/* ---- UI ---- */
+if(typeof document!=="undefined"){
+const $=id=>document.getElementById(id);
+const fmt=(v,d=0)=>v===null||v===undefined?"not reached":
+  v.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const SLIDERS=[
+  ["diameterMm","Pile diameter D",300,1200,50,v=>fmt(v)+" mm"],
+  ["lengthM","Pile length L",8,40,1,v=>fmt(v)+" m"],
+  ["eGpa","Concrete modulus E",15,40,1,v=>fmt(v)+" GPa"],
+  ["designLoad","Design load (user)",400,2400,50,v=>fmt(v)+" kN"],
+  ["fs","Factor of safety (user)",1.2,3.0,0.1,v=>v.toFixed(1)],
+  ["noisePct","Reading noise",0,10,0.5,v=>v.toFixed(1)+"%"],
+  ["serviceMm","Service settlement",4,40,1,v=>fmt(v)+" mm"]];
+let scenario="full"; const params={...DEFAULTS};
+$("sliders").innerHTML=SLIDERS.map(([key,label,min,max,step])=>
+  `<div class="slider"><label for="s-${key}">${label}</label>
+   <input type="range" id="s-${key}" min="${min}" max="${max}" step="${step}" value="${DEFAULTS[key]}">
+   <span class="val" id="v-${key}"></span></div>`).join("");
+let timer=null;
+function schedule(){clearTimeout(timer);timer=setTimeout(render,120);}
+for(const [key,,,,,show] of SLIDERS){
+  const el=$("s-"+key);
+  const sync=()=>{$("v-"+key).textContent=show(parseFloat(el.value));};
+  el.addEventListener("input",()=>{params[key]=parseFloat(el.value);sync();schedule();});
+  sync();
+}
+$("scenarios").addEventListener("click",e=>{
+  const btn=e.target.closest("button.scenario"); if(!btn) return;
+  scenario=btn.dataset.sc;
+  document.querySelectorAll("button.scenario").forEach(b=>
+    b.classList.toggle("active",b===btn));
+  render();
+});
+
+function chart(r){
+  const p=r.params,m=r.methods,W=720,H=420,ml=64,mr=18,mt=16,mb=48;
+  const sMax=Math.max(...r.points.map(x=>x[1]));
+  const xMax=Math.max(sMax,0.10*p.diameterMm)*1.06;
+  const yMax=Math.max(p.maxLoad,m.chin?m.chin.ultimate:0,p.designLoad)*1.06;
+  const X=s=>ml+(W-ml-mr)*s/xMax, Y=q=>H-mb-(H-mt-mb)*q/yMax;
+  let g="";
+  for(let i=0;i<=4;i++){
+    const q=yMax*i/4,s=xMax*i/4;
+    g+=`<line x1="${ml}" y1="${Y(q)}" x2="${W-mr}" y2="${Y(q)}" stroke="#e8d9c3"/>`+
+       `<text x="${ml-6}" y="${Y(q)+4}" text-anchor="end" font-size="11" fill="#7a6552">${fmt(q)}</text>`+
+       `<line x1="${X(s)}" y1="${mt}" x2="${X(s)}" y2="${H-mb}" stroke="#f0e4cf"/>`+
+       `<text x="${X(s)}" y="${H-mb+16}" text-anchor="middle" font-size="11" fill="#7a6552">${fmt(s)}</text>`;
+  }
+  const curve=r.points.map(pt=>`${X(pt[1]).toFixed(1)},${Y(pt[0]).toFixed(1)}`).join(" ");
+  let davLine="";
+  for(let q=0;q<=yMax;q+=yMax/40)
+    davLine+=`${X(Math.min(davissonOffset(q,p.diameterMm,p.lengthM,p.eGpa),xMax)).toFixed(1)},${Y(q).toFixed(1)} `;
+  const dot=(s,q,c,label,anchor="start",dx=7,dy=-6)=>s===null||q===null?"":`
+    <circle cx="${X(s)}" cy="${Y(q)}" r="5" fill="${c}" stroke="#fffdf8" stroke-width="1.5"/>
+    <text x="${X(s)+dx}" y="${Y(q)+dy}" text-anchor="${anchor}" font-size="11.5"
+      font-weight="700" fill="${c}">${label}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Load settlement chart">${g}
+    <polyline points="${davLine}" fill="none" stroke="#6b7f4e" stroke-width="2" stroke-dasharray="6 4"/>
+    <line x1="${X(0.10*p.diameterMm)}" y1="${mt}" x2="${X(0.10*p.diameterMm)}" y2="${H-mb}"
+      stroke="#166534" stroke-width="2" stroke-dasharray="2 4"/>
+    <line x1="${ml}" y1="${Y(p.designLoad)}" x2="${W-mr}" y2="${Y(p.designLoad)}"
+      stroke="#a63d2a" stroke-width="1.6"/>
+    ${m.chin?`<line x1="${ml}" y1="${Y(m.chin.ultimate)}" x2="${W-mr}" y2="${Y(m.chin.ultimate)}"
+      stroke="#b5541f" stroke-width="1.6" stroke-dasharray="8 4"/>
+      <text x="${W-mr-4}" y="${Y(m.chin.ultimate)-6}" text-anchor="end" font-size="11.5"
+        font-weight="700" fill="#b5541f">Chin ultimate ${fmt(m.chin.ultimate)} kN</text>`:""}
+    <polyline points="${curve}" fill="none" stroke="#b5541f" stroke-width="3"/>
+    ${r.points.map(pt=>`<circle cx="${X(pt[1])}" cy="${Y(pt[0])}" r="3.2" fill="#3d2b1f"/>`).join("")}
+    ${dot(m.davisson!==null?davissonOffset(m.davisson,p.diameterMm,p.lengthM,p.eGpa):null,
+          m.davisson,"#6b7f4e",m.davisson!==null?`Davisson ${fmt(m.davisson)} kN`:"")}
+    ${dot(m.deBeerDetail?m.deBeerDetail.yieldSettlement:null,m.deBeer,"#a63d2a",
+          m.deBeer!==null?`De Beer ${fmt(m.deBeer)} kN`:"","end",-7,14)}
+    ${dot(0.10*p.diameterMm,m.q10,"#166534",
+          m.q10!==null?`10%D ${fmt(m.q10)} kN${m.q10Extrapolated?" (extrap.)":""}`:"","end",-7,-6)}
+    <text x="${ml+6}" y="${Y(p.designLoad)-6}" font-size="11.5" font-weight="700"
+      fill="#a63d2a">Design load ${fmt(p.designLoad)} kN</text>
+    <text x="${(ml+W-mr)/2}" y="${H-8}" text-anchor="middle" font-size="12" fill="#7a6552">
+      Settlement (mm) — synthetic</text>
+    <text x="16" y="${(mt+H-mb)/2}" text-anchor="middle" font-size="12" fill="#7a6552"
+      transform="rotate(-90 16 ${(mt+H-mb)/2})">Load (kN)</text>
+  </svg>`;
+}
+function histogram(samples){
+  if(!samples.length) return "";
+  const W=520,H=240,ml=44,mr=12,mt=14,mb=36,bins=16;
+  const lo=Math.min(...samples),hi=Math.max(...samples),bw=(hi-lo)/bins||1;
+  const counts=new Array(bins).fill(0);
+  samples.forEach(v=>counts[Math.min(bins-1,Math.floor((v-lo)/bw))]++);
+  const cMax=Math.max(...counts), X=i=>ml+(W-ml-mr)*i/bins,
+        Y=c=>H-mb-(H-mt-mb)*c/cMax;
+  let bars="";
+  counts.forEach((c,i)=>{bars+=`<rect x="${X(i)+1}" y="${Y(c)}"
+    width="${(W-ml-mr)/bins-2}" height="${H-mb-Y(c)}" fill="#b5541f" opacity="0.82"/>`;});
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Monte Carlo histogram">${bars}
+    <line x1="${ml}" y1="${H-mb}" x2="${W-mr}" y2="${H-mb}" stroke="#e8d9c3"/>
+    <text x="${ml}" y="${H-14}" font-size="11" fill="#7a6552">${fmt(lo)}</text>
+    <text x="${W-mr}" y="${H-14}" text-anchor="end" font-size="11" fill="#7a6552">${fmt(hi)} kN</text>
+    <text x="${ml}" y="${mt+2}" font-size="11" fill="#7a6552">trials per bin (max ${cMax})</text>
+  </svg>`;
+}
+const GOV_LABEL={davisson:"Davisson",chin:"Chin–Kondner",de_beer:"De Beer",q10:"10%D"};
+
+function render(){
+  const r=analyse(scenario,params),p=r.params,m=r.methods,mc=r.mc;
+  $("kpis").innerHTML=`
+    <div class="kpi"><div class="num">${fmt(m.davisson)}</div><div class="lab">Davisson offset limit (kN)</div></div>
+    <div class="kpi"><div class="num">${m.chin?fmt(m.chin.ultimate):"—"}</div><div class="lab">Chin–Kondner ultimate (kN)</div></div>
+    <div class="kpi"><div class="num">${fmt(m.deBeer)}</div><div class="lab">De Beer yield (kN)</div></div>
+    <div class="kpi"><div class="num">${fmt(m.q10)}</div><div class="lab">Load at 10%D (kN)${m.q10Extrapolated?" · extrapolated":""}</div></div>
+    <div class="kpi olive"><div class="num">${fmt(r.allowable)}</div>
+      <div class="lab">Allowable screen = min/FS (kN), governed by ${GOV_LABEL[r.governing]||"—"}</div></div>
+    <div class="kpi forest"><div class="num">${mc.pPass!==null?(100*mc.pPass).toFixed(1)+"%":"—"}</div>
+      <div class="lab">P(allowable screen ≥ design) under reading noise</div></div>`;
+  const pass=r.allowable!==null&&r.allowable>=p.designLoad;
+  $("verdict").className="verdict "+(pass?"pass":"fail");
+  $("verdict").textContent=r.allowable===null
+    ?"No interpretation method produced a load for this curve — the screen cannot be evaluated."
+    :(pass?`Screen clears the ${fmt(p.designLoad)} kN design load by ${fmt(r.margin)} kN`
+          :`Screen does not clear the ${fmt(p.designLoad)} kN design load (short by ${fmt(-r.margin)} kN)`)
+     +`, governed by the ${GOV_LABEL[r.governing]} criterion at FS = ${p.fs.toFixed(1)} (user choice). `
+     +`This is a conservative screening comparison of differently-defined criteria — `
+     +`it is not a verdict that the pile is ${pass?"safe":"unsafe"}.`;
+  $("chart").innerHTML=chart(r);
+  const rows=[["Davisson offset limit",m.davisson,"davisson"],
+    ["Chin–Kondner ultimate",m.chin?m.chin.ultimate:null,"chin"],
+    ["De Beer log–log yield",m.deBeer,"de_beer"],
+    [`Load at 10%D${m.q10Extrapolated?" (extrapolated)":""}`,m.q10,"q10"],
+    [`Load at ${fmt(p.serviceMm)} mm service settlement`,r.serviceLoad,"service"]];
+  const maxV=Math.max(...rows.map(x=>x[1]||0),p.designLoad);
+  $("bars").innerHTML=rows.map(([label,v,key])=>`
+    <div class="bar-row"><span>${label}</span>
+      <div class="bar-track"><div class="bar-fill${key===r.governing?" gov":""}"
+        style="width:${v?100*v/maxV:0}%"></div></div>
+      <span class="val">${v!==null?fmt(v)+" kN":"not reached"}</span></div>`).join("");
+  $("bars-note").textContent=
+    `Design load ${fmt(p.designLoad)} kN. The four criteria define "capacity" differently — `+
+    `an extrapolated ultimate, an offset-limit failure load, a log–log yield and a large-`+
+    `settlement load — so disagreement is expected; the screen takes the minimum.`;
+  $("hist").innerHTML=histogram(mc.chinSamples);
+  $("mc-note").textContent=
+    `${mc.trials} seeded trials, settlement noise σ = ${p.noisePct.toFixed(1)}% of reading + 0.1 mm. `+
+    `Chin ultimate mean ${fmt(mc.chinMean)} kN, p10–p90 ${fmt(mc.chinP10)}–${fmt(mc.chinP90)} kN. `+
+    `Each trial re-runs all four methods; P(screen ≥ design) = ${(100*mc.pPass).toFixed(1)}%.`;
+  $("early").innerHTML=`<table><tr><th>Test stopped at</th><th class="n">Max load</th>
+    <th class="n">Chin ultimate</th><th class="n">Drift vs full</th>
+    <th class="n">Extrapolation</th><th class="n">Chin MC p10–p90</th>
+    <th class="n">Davisson</th></tr>`+
+    r.early.map(e=>`<tr><td>${fmt(100*e.fraction)}% of max</td>
+      <td class="n">${fmt(e.maxLoad)} kN</td><td class="n">${fmt(e.chin)} kN</td>
+      <td class="n">${e.driftPct!==null?(e.driftPct>=0?"+":"")+e.driftPct.toFixed(1)+"%":"—"}</td>
+      <td class="n">${e.extrapolation!==null?e.extrapolation.toFixed(2)+"x":"—"}</td>
+      <td class="n">${fmt(e.chinP10)}–${fmt(e.chinP90)} kN</td>
+      <td class="n">${e.davisson!==null?fmt(e.davisson)+" kN":"not reached"}</td></tr>`).join("")+
+    `</table>`;
+  $("sens").innerHTML=`<table><tr><th>Input</th><th class="n">Low → allowable / P</th>
+    <th class="n">High → allowable / P</th></tr>`+
+    r.sensitivity.map(s=>`<tr><td>${s.label}<br><span style="color:var(--muted)">
+      ${fmt(s.lowValue,1)} ↔ ${fmt(s.highValue,1)}</span></td>
+      <td class="n">${fmt(s.lowAllowable)} kN / ${(100*s.lowPPass).toFixed(1)}%</td>
+      <td class="n">${fmt(s.highAllowable)} kN / ${(100*s.highPPass).toFixed(1)}%</td></tr>`).join("")+
+    `</table>`;
+  $("checks").innerHTML=r.quality.map(([text,ok])=>
+    `<li class="${ok?"":"warn"}">${ok?"✓":"⚠"} ${text}</li>`).join("");
+  $("data").innerHTML=`<table><tr><th class="n">Load (kN)</th>
+    <th class="n">Settlement (mm, synthetic)</th></tr>`+
+    r.points.map(pt=>`<tr><td class="n">${fmt(pt[0])}</td>
+      <td class="n">${pt[1].toFixed(2)}</td></tr>`).join("")+`</table>`;
+}
+render();
+}
+</script>
+</body>
+</html>
